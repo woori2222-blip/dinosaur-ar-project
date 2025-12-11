@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Dinosaurs AR - Footprint Tracker</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+
+  <!-- A-Frame -->
+  <script src="https://aframe.io/releases/1.4.1/aframe.min.js"></script>
+
+  <!-- AR.js NFT image tracking (for image markers) -->
+  <script src="https://cdn.jsdelivr.net/npm/ar.js@3.3.2/aframe/build/aframe-ar-nft.min.js"></script>
+
+  <style>
+    body { margin:0; font-family: Arial, sans-serif; background: #000; color: #fff; }
+    #hud {
+      position: fixed; left: 10px; top: 10px; z-index: 20;
+      background: rgba(0,0,0,0.5); padding: 8px 12px; border-radius: 8px;
+    }
+    #controls { position: fixed; right: 10px; top: 10px; z-index: 20; display:flex; gap:8px; }
+    button { background:#1976d2; color:white; border: none; padding:8px 10px; border-radius:6px; font-size:14px; }
+    #msg { position: fixed; left: 50%; transform: translateX(-50%); bottom: 12px; z-index:20; background: rgba(0,0,0,0.6); padding:8px 12px; border-radius:8px; }
+  </style>
+</head>
+<body>
+
+<div id="hud">발자국을 카메라에 비추세요 (빨강=티라노, 파랑=브라키오, 초록=스테고)</div>
+<div id="controls">
+  <button id="screenshotBtn">화면캡처</button>
+  <button id="resetBtn">리셋</button>
+</div>
+<div id="msg" style="display:none;">캡처 완료</div>
+
+<a-scene
+  vr-mode-ui="enabled: false"
+  embedded
+  renderer="logarithmicDepthBuffer: true; physicallyCorrectLights: true;"
+  arjs="trackingMethod: best; sourceType: webcam; debugUIEnabled: false;"
+>
+  <!-- Lights -->
+  <a-entity light="type: ambient; intensity: 0.6"></a-entity>
+  <a-entity light="type: directional; intensity: 0.9" position="1 2 1"></a-entity>
+
+  <!-- Soft fake shadow plane used under models -->
+  <a-entity id="shadows" position="0 0 0">
+    <a-plane id="shadowPlane" rotation="-90 0 0" width="2" height="2" position="0 0.001 0"
+             material="color: #000; opacity: 0.35; transparent: true;"></a-plane>
+  </a-entity>
+
+  <!-- RED marker -> T-REX -->
+  <a-nft type="image" url="red.png" smooth="true" smoothCount="5" smoothTolerance="0.01">
+    <a-entity id="trexRoot" position="0 0 0" rotation="0 0 0" visible="false">
+      <a-entity id="trexModel" position="0 0 0" scale="0.001 0.001 0.001"
+                gltf-model="https://cdn.jsdelivr.net/gh/KhronosGroup/glTF-Sample-Models@master/2.0/Rex/glTF-Binary/Rex.glb">
+      </a-entity>
+    </a-entity>
+  </a-nft>
+
+  <!-- BLUE marker -> BRACHIO -->
+  <a-nft type="image" url="blue.png" smooth="true" smoothCount="5" smoothTolerance="0.01">
+    <a-entity id="brachioRoot" position="0 0 0" rotation="0 0 0" visible="false">
+      <a-entity id="brachioModel" position="0 0 0" scale="0.001 0.001 0.001"
+                gltf-model="https://cdn.jsdelivr.net/gh/KhronosGroup/glTF-Sample-Models@master/2.0/Brachiosaurus/glTF-Binary/Brachiosaurus.glb">
+      </a-entity>
+    </a-entity>
+  </a-nft>
+
+  <!-- GREEN marker -> STEGO -->
+  <a-nft type="image" url="green.png" smooth="true" smoothCount="5" smoothTolerance="0.01">
+    <a-entity id="stegoRoot" position="0 0 0" rotation="0 0 0" visible="false">
+      <a-entity id="stegoModel" position="0 0 0" scale="0.001 0.001 0.001"
+                gltf-model="https://cdn.jsdelivr.net/gh/KhronosGroup/glTF-Sample-Models@master/2.0/Stegosaurus/glTF-Binary/Stegosaurus.glb">
+      </a-entity>
+    </a-entity>
+  </a-nft>
+
+  <!-- Camera -->
+  <a-entity camera></a-entity>
+</a-scene>
+
+<script>
+  // Utility: animate property on an entity using A-Frame animations programmatically
+  function animateScale(entity, from, to, dur, easing, cb) {
+    entity.setAttribute('animation__scale', {
+      property: 'scale',
+      from: from.join(' '),
+      to: to.join(' '),
+      dur: dur,
+      easing: easing
+    });
+    setTimeout(function(){ if(cb) cb(); }, dur+50);
+  }
+  function animatePosition(entity, from, to, dur, easing, cb) {
+    entity.setAttribute('animation__pos', {
+      property: 'position',
+      from: from.join(' '),
+      to: to.join(' '),
+      dur: dur,
+      easing: easing
+    });
+    setTimeout(function(){ if(cb) cb(); }, dur+50);
+  }
+
+  // Simple roar sound using WebAudio (procedural short "roar-like" noise)
+  function playRoar() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sawtooth';
+      o.frequency.value = 150;
+      g.gain.value = 0.0001;
+      o.connect(g);
+      g.connect(ctx.destination);
+      o.start();
+      // ramp frequency and gain to make a short roar-ish effect
+      g.gain.exponentialRampToValueAtTime(0.8, ctx.currentTime + 0.05);
+      o.frequency.exponentialRampToValueAtTime(40, ctx.currentTime + 0.5);
+      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 1.0);
+      setTimeout(()=>{ o.stop(); ctx.close(); }, 1100);
+    } catch(e) {
+      console.warn('Audio not supported', e);
+    }
+  }
+
+  // When a marker is detected, AR.js will show its content. We attach listeners to roots.
+  const trexRoot = document.getElementById('trexRoot');
+  const trexModel = document.getElementById('trexModel');
+  const brachioRoot = document.getElementById('brachioRoot');
+  const brachioModel = document.getElementById('brachioModel');
+  const stegoRoot = document.getElementById('stegoRoot');
+  const stegoModel = document.getElementById('stegoModel');
+
+  // Helper to handle marker show/hide events
+  function setupMarker(root, model, options) {
+    // markerFound/markerLost events come from AR.js
+    root.addEventListener('markerFound', () => {
+      root.setAttribute('visible', 'true');
+      // place model slightly above marker and animate appearing + walking forward
+      model.setAttribute('position', '0 0 0');
+      animateScale(model, [0.001,0.001,0.001], [1,1,1], 1200, 'easeOutElastic', () => {
+        // after appear, do a small walk-out from marker
+        animatePosition(root, [0,0,0], [0,0,-0.8], 1600, 'easeInOutQuad');
+      });
+      // show fake shadow under the model
+      document.getElementById('shadowPlane').setAttribute('position', '0 0.001 -0.4');
+      document.getElementById('shadowPlane').setAttribute('width', '1.6');
+      document.getElementById('shadowPlane').setAttribute('height', '1.0');
+    });
+    root.addEventListener('markerLost', () => {
+      // hide
+      root.setAttribute('visible', 'false');
+      model.setAttribute('scale', '0.001 0.001 0.001');
+    });
+
+    // touch interactions: on tap -> play roar + small jump animation
+    root.addEventListener('click', (ev) => {
+      playRoar();
+      // small hop: up and down
+      animatePosition(root, [0,0,-0.8], [0,0.4,-0.8], 300, 'easeOutQuad', () => {
+        animatePosition(root, [0,0.4,-0.8], [0,0,-0.8], 300, 'easeInQuad');
+      });
+    });
+  }
+
+  setupMarker(trexRoot, trexModel, {});
+  setupMarker(brachioRoot, brachioModel, {});
+  setupMarker(stegoRoot, stegoModel, {});
+
+  // Screenshot button: capture canvas and download
+  document.getElementById('screenshotBtn').addEventListener('click', function(){
+    const canvas = document.querySelector('canvas');
+    if(!canvas) return alert('캔버스가 준비되지 않았습니다.');
+    const dataURL = canvas.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = dataURL;
+    a.download = 'dino_capture.png';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    const msg = document.getElementById('msg');
+    msg.style.display = 'block';
+    setTimeout(()=> msg.style.display = 'none', 1500);
+  });
+
+  // Reset button: reload page to clear models
+  document.getElementById('resetBtn').addEventListener('click', function(){
+    location.reload();
+  });
+
+  // Small UX: when models load, fire model-loaded events to trigger appear animations if marker present
+  function forwardModelLoaded(modelEl) {
+    modelEl.addEventListener('model-loaded', () => {
+      modelEl.emit('model-loaded');
+    });
+  }
+  forwardModelLoaded(trexModel);
+  forwardModelLoaded(brachioModel);
+  forwardModelLoaded(stegoModel);
+
+  // If needed: adjust shadow position dynamically when roots move (basic)
+  setInterval(function(){
+    const roots = [trexRoot, brachioRoot, stegoRoot];
+    for(const r of roots) {
+      if(r.getAttribute('visible') === 'true') {
+        const pos = r.getAttribute('position');
+        // place shadow under the root's current forward position
+        const sp = document.getElementById('shadowPlane');
+        sp.setAttribute('position', `${pos.x} 0.001 ${pos.z}`);
+      }
+    }
+  }, 200);
+
+</script>
+
+</body>
+</html>
